@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="hi-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Awaaz Badlo — voice changer</title>
+<meta name="claude:search" content="A voice changer page. Record your voice or pick an audio file, apply effects such as robot, chipmunk, monster, echo or radio, adjust speed, and save the result as a WAV file.">
+<style>
+:root{--bg:#fff7fb;--card:#fff;--ink:#2a1235;--line:#e6cfe0;--hot:#b4127a;--on:#fff;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#21102b;--card:#311a3f;--ink:#f8eafa;--line:#57356a;--hot:#ff6fc4;--on:#2a1235;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#21102b;--card:#311a3f;--ink:#f8eafa;--line:#57356a;--hot:#ff6fc4;--on:#2a1235;color-scheme:dark}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px}h1{margin:0 0 12px}
+button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;cursor:pointer}
+button[aria-pressed=true],.big{background:var(--hot);color:var(--on);border-color:var(--hot)}
+.big{width:100%;font-size:1.15rem;border-radius:99px;margin-bottom:10px}
+#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}
+input[type=range],input[type=file],audio{width:100%}label{display:block;margin:8px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Awaaz Badlo</h1>
+<button class="big" id="rec">🎙️ Record karein</button>
+<label>Ya audio file chunein<input type="file" id="file" accept="audio/*"></label>
+<p id="msg" role="status">Pehle awaaz record karein ya file chunein.</p>
+<div id="grid"></div>
+<label>Raftaar aur pitch: <span id="sv">1.0</span>x<input type="range" id="speed" min="0.5" max="2" step="0.1" value="1"></label>
+<audio id="player" controls></audio>
+<p><button id="save" hidden>WAV save karein</button></p>
+<h2>Text se awaaz</h2>
+<textarea id="tx" rows="4" aria-label="Text" placeholder="Yahan likhiye, main bolunga" style="width:100%;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px"></textarea>
+<label>Awaaz chunein <select id="vs" style="width:100%;font:inherit;padding:8px"></select></label>
+<label>Andaaz <select id="st" style="width:100%;font:inherit;padding:8px"><option value="1,1">Normal</option><option value="1.8,1.1">Bachcha</option><option value="0.4,0.85">Bhaari</option><option value="0.9,0.75">Kahani sunane wala</option><option value="1.2,1.35">Josh wala</option><option value="0.1,0.9">Robot jaisa</option></select></label>
+<p><button id="talk">Bolo</button> <button id="stop">Roko</button> <span id="ts" role="status"></span></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let src=null,out=null,fx='Asli',recorder=null,job=0,dl=null,url='';
+if(window.claude)claude.use('downloads').then(d=>{dl=d;$('save').hidden=!(d&&out)}).catch(()=>{});
+const AC=window.AudioContext||window.webkitAudioContext;
+/* name: rate, then effect options */
+const FX={
+'Asli':{},'Gilahri 🐿️':{r:1.6},'Bachcha 👶':{r:1.3},
+'Bhaari 🗿':{r:.8},'Rakshas 👹':{r:.65,dist:12},'Robot 🤖':{ring:50},
+'Alien 👽':{ring:300},'Echo 🔁':{delay:.25,fb:.45},'Gufa 🕳️':{delay:.09,fb:.7,low:2500},
+'Phone 📞':{band:1500},'Radio 📻':{band:2000,dist:20},'Paani 🌊':{low:500,wob:5},
+'Kaanpti 😨':{trem:9},'Ulta ⏪':{rev:true},'Megaphone 📢':{band:1200,dist:60}};
+
+Object.keys(FX).forEach(n=>{const b=document.createElement('button');b.textContent=n;b.setAttribute('aria-pressed',n===fx);
+b.onclick=()=>{fx=n;[...$('grid').children].forEach(x=>x.setAttribute('aria-pressed',x===b));render(true)};$('grid').append(b)});
+
+async function load(blob){
+ try{const c=new AC();src=await c.decodeAudioData(await blob.arrayBuffer());c.close();
+  if(src.duration>120){src=null;$('msg').textContent='2 minute se chhoti audio chunein.';return}
+  render(false)}catch(e){$('msg').textContent='Ye audio nahi padh paya. Dusri file chunein.'}
+}
+async function render(play){
+ if(!src)return;const id=++job,f=FX[fx],rate=(f.r||1)*$('speed').value,sr=src.sampleRate;
+ $('msg').textContent='Awaaz badal raha hoon…';
+ const c=new OfflineAudioContext(1,Math.ceil((src.duration/rate+(f.delay?2:0))*sr),sr);
+ const buf=c.createBuffer(1,src.length,sr),d=buf.getChannelData(0);d.set(src.getChannelData(0));if(f.rev)d.reverse();
+ const s=c.createBufferSource();s.buffer=buf;s.playbackRate.value=rate;let n=s;
+ const chain=x=>{n.connect(x);n=x};
+ const osc=(hz,target,amt)=>{const o=c.createOscillator(),g=c.createGain();o.frequency.value=hz;g.gain.value=amt;o.connect(g);g.connect(target);o.start()};
+ const filter=(type,hz)=>{const x=c.createBiquadFilter();x.type=type;x.frequency.value=hz;chain(x);return x};
+ if(f.ring){const g=c.createGain();g.gain.value=0;osc(f.ring,g.gain,1);chain(g)}
+ if(f.trem){const g=c.createGain();g.gain.value=.6;osc(f.trem,g.gain,.4);chain(g)}
+ if(f.band)filter('bandpass',f.band);
+ if(f.low){const x=filter('lowpass',f.low);if(f.wob)osc(f.wob,x.frequency,300)}
+ if(f.dist){const w=c.createWaveShaper(),k=f.dist;w.curve=Float32Array.from({length:1024},(_,i)=>{const x=i/511.5-1;return (1+k)*x/(1+k*Math.abs(x))});chain(w)}
+ if(f.delay){const mix=c.createGain(),dn=c.createDelay(),g=c.createGain();dn.delayTime.value=f.delay;g.gain.value=f.fb;n.connect(mix);n.connect(dn);dn.connect(g);g.connect(dn);g.connect(mix);n=mix}
+ n.connect(c.destination);s.start();
+ const r=await c.startRendering();if(id!==job)return;
+ out=wav(r.getChannelData(0),sr);URL.revokeObjectURL(url);url=URL.createObjectURL(out);$('player').src=url;
+ $('save').hidden=!dl;$('msg').textContent=fx+' taiyaar hai.';if(play)$('player').play().catch(()=>{});
+}
+function wav(data,sr){
+ const v=new DataView(new ArrayBuffer(44+data.length*2)),w=(o,t)=>[...t].forEach((ch,i)=>v.setUint8(o+i,ch.charCodeAt(0)));
+ w(0,'RIFF');v.setUint32(4,36+data.length*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+ v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,data.length*2,true);
+ data.forEach((x,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,x))*32767,true));
+ return new Blob([v],{type:'audio/wav'});
+}
+$('rec').onclick=async()=>{
+ if(recorder){if(recorder.state==='recording')recorder.stop();return}
+ try{
+  const stream=await navigator.mediaDevices.getUserMedia({audio:true}),parts=[];
+  recorder=new MediaRecorder(stream);
+  recorder.ondataavailable=e=>parts.push(e.data);
+  recorder.onstop=()=>{stream.getTracks().forEach(t=>t.stop());recorder=null;$('rec').textContent='🎙️ Record karein';load(new Blob(parts))};
+  recorder.start();$('rec').textContent='⏹️ Rokein (record ho raha hai)';
+  const current=recorder;setTimeout(()=>{if(current.state==='recording')current.stop()},120000);
+ }catch(e){recorder=null;$('msg').textContent='Yahan mic nahi chal raha. Phone ke recorder se record karke file chunein.'}
+};
+const tts=window.speechSynthesis;
+function voices(){const list=tts.getVoices(),old=$('vs').value;$('vs').textContent='';$('vs').add(new Option('Phone ki default awaaz',''));list.forEach(v=>$('vs').add(new Option(v.name+' ('+v.lang+')',v.name)));$('vs').value=old}
+if(tts){voices();tts.onvoiceschanged=voices;
+ $('talk').onclick=()=>{const t=$('tx').value.trim();if(!t){$('ts').textContent='Pehle kuch likhiye.';return}tts.cancel();const u=new SpeechSynthesisUtterance(t),v=tts.getVoices().find(x=>x.name===$('vs').value),[p,r]=$('st').value.split(',');if(v){u.voice=v;u.lang=v.lang}else u.lang='hi-IN';u.pitch=+p;u.rate=+r;u.onerror=()=>$('ts').textContent='Yahan awaaz nahi chal payi.';$('ts').textContent='';tts.speak(u)};
+ $('stop').onclick=()=>tts.cancel();
+}else{$('talk').disabled=true;$('ts').textContent='Is browser mein text se awaaz uplabdh nahi hai.'}
+$('file').onchange=e=>{if(e.target.files[0])load(e.target.files[0])};
+$('speed').oninput=()=>$('sv').textContent=(+$('speed').value).toFixed(1);
+$('speed').onchange=()=>render(true);
+$('save').onclick=async()=>{try{await dl.save({filename:'meri-awaaz.wav',data:out});$('msg').textContent='Save ho gaya.'}catch(e){$('msg').textContent='Save nahi hua.'}};
+</script>
+</body>
+</html>
